@@ -1,6 +1,7 @@
-import React from 'react'
+import React, { useState } from 'react'
 import type { ClientWithGstins } from '../../db/types'
 import { cardStyle, sectionTitleStyle } from '../settings/_components'
+import SitePaymentLedgerModal from '../reports/SitePaymentLedgerModal'
 
 interface Props {
   client: ClientWithGstins
@@ -9,6 +10,7 @@ interface Props {
 }
 
 export default function ClientDetailSheet({ client, onClose, onEdit }: Props) {
+  const [showSiteLedger, setShowSiteLedger] = useState(false)
   const primaryGstin = client.gstins.find(g => g.is_primary) ?? client.gstins[0]
 
   return (
@@ -90,13 +92,49 @@ export default function ClientDetailSheet({ client, onClose, onEdit }: Props) {
         <div style={{ overflowY: 'auto', flex: 1, padding: '24px 20px' }}>
 
           {/* Summary chips */}
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '24px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
             <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-text-muted)', background: 'var(--color-surface-offset)', border: '1px solid var(--color-border)', padding: '4px 12px', borderRadius: '20px' }}>
               {client.gstins.length} GSTIN{client.gstins.length !== 1 ? 's' : ''}
             </span>
             <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--color-text-muted)', background: 'var(--color-surface-offset)', border: '1px solid var(--color-border)', padding: '4px 12px', borderRadius: '20px' }}>
               {client.gstins.length > 0 ? client.gstins.map(g => g.state).join(', ') : 'No states'}
             </span>
+          </div>
+
+          {/* Quick Site Payment Ledger Button */}
+          <div style={{ marginBottom: '22px' }}>
+            <button
+              type="button"
+              onClick={() => setShowSiteLedger(true)}
+              style={{
+                width: '100%',
+                padding: '12px 14px',
+                borderRadius: '12px',
+                background: 'rgba(90, 122, 46, 0.08)',
+                border: '1px solid rgba(90, 122, 46, 0.25)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                cursor: 'pointer',
+                fontFamily: 'Work Sans, sans-serif',
+                textAlign: 'left',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <span style={{ fontSize: '18px' }}>🧾</span>
+                <div>
+                  <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--color-primary)' }}>
+                    Site Payment Ledger
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--color-text-muted)', marginTop: '2px' }}>
+                    Reconcile recorded payments site-wise for this client
+                  </div>
+                </div>
+              </div>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ color: 'var(--color-success)' }}>
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </button>
           </div>
 
           {/* GST Registrations */}
@@ -197,6 +235,13 @@ export default function ClientDetailSheet({ client, onClose, onEdit }: Props) {
           </button>
         </div>
       </div>
+
+      {showSiteLedger && (
+        <SitePaymentLedgerModal
+          initialClientId={client.id}
+          onClose={() => setShowSiteLedger(false)}
+        />
+      )}
     </div>
   )
 }

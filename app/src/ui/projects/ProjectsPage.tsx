@@ -4,6 +4,7 @@ import { getProjects, deactivateProject } from '../../db/projectsDb'
 import { sectionTitleStyle } from '../settings/_components'
 import ProjectCard from './ProjectCard'
 import ProjectFormModal from './ProjectFormModal'
+import SitePaymentLedgerModal from '../reports/SitePaymentLedgerModal'
 
 export default function ProjectsPage({ onBack }: { onBack?: () => void } = {}) {
   const [projects,       setProjects]       = useState<ProjectWithClient[]>([])
@@ -11,6 +12,7 @@ export default function ProjectsPage({ onBack }: { onBack?: () => void } = {}) {
   const [search,         setSearch]         = useState('')
   const [modalOpen,      setModalOpen]      = useState(false)
   const [editingProject, setEditingProject] = useState<ProjectWithClient | null>(null)
+  const [ledgerProject,  setLedgerProject]  = useState<ProjectWithClient | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -125,6 +127,7 @@ export default function ProjectsPage({ onBack }: { onBack?: () => void } = {}) {
                   project={p}
                   onEdit={handleEdit}
                   onDeactivate={handleDeactivate}
+                  onViewLedger={proj => setLedgerProject(proj)}
                 />
               ))}
             </div>
@@ -137,6 +140,14 @@ export default function ProjectsPage({ onBack }: { onBack?: () => void } = {}) {
           project={editingProject}
           onClose={() => { setModalOpen(false); setEditingProject(null) }}
           onSaved={handleSaved}
+        />
+      )}
+
+      {ledgerProject && (
+        <SitePaymentLedgerModal
+          initialClientId={ledgerProject.client_id ?? undefined}
+          initialProjectId={ledgerProject.id}
+          onClose={() => setLedgerProject(null)}
         />
       )}
     </div>
