@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import OutstandingStatementModal from '../reports/OutstandingStatementModal'
+import SitePaymentLedgerModal from '../reports/SitePaymentLedgerModal'
+import RecordPaymentModal from '../dashboard/RecordPaymentModal'
 import ErrorBoundary from '../common/ErrorBoundary'
 import { supabase } from '../../db/supabaseClient'
 
@@ -88,6 +90,8 @@ function MenuRow({ icon, iconBg, iconColor, title, subtitle, onClick, isDanger, 
 
 export default function MoreHubView({ onNavigate }: MoreHubViewProps) {
   const [showStatementModal, setShowStatementModal] = useState(false)
+  const [showSiteLedgerModal, setShowSiteLedgerModal] = useState(false)
+  const [recordPaymentClientId, setRecordPaymentClientId] = useState<number | null>(null)
   const [signingOut, setSigningOut] = useState(false)
 
   async function handleSignOut() {
@@ -270,6 +274,22 @@ export default function MoreHubView({ onNavigate }: MoreHubViewProps) {
               iconBg="rgba(200, 169, 106, 0.2)"
               iconColor="#8C6527"
               onClick={() => setShowStatementModal(true)}
+            />
+
+            <MenuRow
+              title="Site Payment Ledger"
+              subtitle="Reconcile recorded receipts site-wise against client ledger"
+              icon={
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="2" y="5" width="20" height="14" rx="2" />
+                  <line x1="2" y1="10" x2="22" y2="10" />
+                  <line x1="6" y1="15" x2="10" y2="15" />
+                  <circle cx="17" cy="15" r="1.5" />
+                </svg>
+              }
+              iconBg="rgba(90, 122, 46, 0.15)"
+              iconColor="#5A7A2E"
+              onClick={() => setShowSiteLedgerModal(true)}
               isLast
             />
           </div>
@@ -359,6 +379,25 @@ export default function MoreHubView({ onNavigate }: MoreHubViewProps) {
         <ErrorBoundary fallbackTitle="Statement Report Error" onClose={() => setShowStatementModal(false)}>
           <OutstandingStatementModal onClose={() => setShowStatementModal(false)} />
         </ErrorBoundary>
+      )}
+
+      {/* Site Payment Ledger Modal */}
+      {showSiteLedgerModal && (
+        <ErrorBoundary fallbackTitle="Site Payment Ledger Error" onClose={() => setShowSiteLedgerModal(false)}>
+          <SitePaymentLedgerModal
+            onClose={() => setShowSiteLedgerModal(false)}
+            onRecordPayment={cId => setRecordPaymentClientId(cId ?? null)}
+          />
+        </ErrorBoundary>
+      )}
+
+      {/* Record Payment Modal triggered from ledger */}
+      {recordPaymentClientId !== null && (
+        <RecordPaymentModal
+          initialClientId={recordPaymentClientId ?? undefined}
+          onClose={() => setRecordPaymentClientId(null)}
+          onSuccess={() => setRecordPaymentClientId(null)}
+        />
       )}
     </div>
   )

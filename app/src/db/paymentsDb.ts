@@ -601,3 +601,265 @@ export async function getClientOutstandingSummaries(): Promise<ClientOutstanding
   return summaries.sort((a, b) => b.total_pending - a.total_pending)
 }
 
+// ─── Site-wise Payments Ledger & Reconciliation ───────────────────────────────
+
+export interface SitePaymentAllocationDetail {
+  allocationId: number
+  invoiceId: number
+  invoiceNumber: string
+  invoiceDate: string
+  allocatedAmount: number
+  projectId: number | null
+  projectName: string
+  siteLocation: string | null
+}
+
+export interface SitePaymentRecord {
+  id: number
+  clientId: number
+  clientName: string
+  paymentDate: string
+  amount: number
+  paymentMode: string | null
+  referenceNumber: string | null
+  notes: string | null
+  createdAt: string
+  allocations: SitePaymentAllocationDetail[]
+  totalAllocated: number
+  unallocatedAdvance: number
+  siteNames: string[]
+  projectIds: (number | null)[]
+}
+
+export interface SiteFinancialSummary {
+  projectId: number | 'unassigned' | 'all'
+  projectName: string
+  siteLocation: string | null
+  totalBilled: number
+  totalReceived: number
+  balanceOutstanding: number
+  paymentCount: number
+}
+
+export interface SitePaymentsLedgerResult {
+  payments: SitePaymentRecord[]
+  siteSummaries: SiteFinancialSummary[]
+}
+
+export async function getSitePaymentsLedger(clientId?: number): Promise<SitePaymentsLedgerResult> {
+  try {
+    // 1. Fetch clients, projects, finalized invoices, payments, and allocations in parallel
+    const invoicesQuery = supabase
+      .from('invoices')
+      .select('id, invoice_number, invoice_date, net_receivable, project_id, client_id, status')
+      .eq('status', 'final')
+
+    const projectsQuery = supabase
+      .from('projects')
+      .select('id, name, site_location, client_id, is_active')
+
+    const clientsQuery = supabase
+      .from('clients')
+      .select('id, name')
+      .eq('is_active', true)
+
+    let paymentsQuery = (supabase.from('payments') as any)
+      .select('id, client_id, payment_date, amount, payment_mode, reference_number, notes, created_at')
+      .order('payment_date', { ascending: false })
+      .order('id', { ascending: false })
+
+    if (clientId) {
+      paymentsQuery = paymentsQuery.eq('client_id', clientId)
+    }
+
+    const allocsQuery = (supabase.from('payment_allocations') as any)
+      .select('id, payment_id, invoice_id, allocated_amount')
+
+    const [invoicesRes, projectsRes, clientsRes, paymentsRes, allocsRes] = await Promise.all([
+      invoicesQuery,
+      projectsQuery,
+      clientsQuery,
+      paymentsQuery,
+      allocsQuery,
+    ])
+
+    const allInvoices = invoicesRes.data ?? []
+    const allProjects = projectsRes.data ?? []
+    const allClients = clientsRes.data ?? []
+    const allPayments = paymentsRes.data ?? []
+    const allAllocs = allocsRes.data ?? []
+
+    // Build fast lookup maps
+    const clientsMap = new Map<number, string>()
+    allClients.forEach(c => clientsMap.set(c.id, c.name))
+
+    const projectsMap = new Map<number, { name: string; site_location: string | null; client_id: number | null }>()
+    allProjects.forEach(p => projectsMap.set(p.id, { name: p.name, site_location: p.site_location, client_id: p.client_id }))
+
+    const invoicesMap = new Map<number, any>()
+    allInvoices.forEach(inv => invoicesMap.set(inv.id, inv))
+
+    // Allocations grouped by payment_id and by invoice_id
+    const allocsByPayment = new Map<number, any[]>()
+    const allocsByInvoice = new Map<number, number>()
+
+    for (const a of allAllocs) {
+      const pList = allocsByPayment.get(a.payment_id) ?? []
+      pList.push(a)
+      allocsByPayment.set(a.payment_id, pList)
+
+      const prev = allocsByInvoice.get(a.invoice_id) ?? 0
+      allocsByInvoice.set(a.invoice_id, prev + (Number(a.allocated_amount) || 0))
+    }
+
+    // Filter relevant invoices and projects if clientId is specified
+    const clientInvoices = clientId ? allInvoices.filter(i => i.client_id === clientId) : allInvoices
+    const clientProjects = clientId ? allProjects.filter(p => p.client_id === clientId) : allProjects
+
+    // 2. Build payment records with detailed allocation info
+    const payments: SitePaymentRecord[] = []
+
+    for (const p of allPayments) {
+      if (clientId && p.client_id !== clientId) continue
+
+      const pAllocs = allocsByPayment.get(p.id) ?? []
+      const detailedAllocs: SitePaymentAllocationDetail[] = []
+      const siteNamesSet = new Set<string>()
+      const projectIdsSet = new Set<number | null>()
+      let totalAlloc = 0
+
+      for (const a of pAllocs) {
+        const inv = invoicesMap.get(a.invoice_id)
+        const proj = inv?.project_id ? projectsMap.get(inv.project_id) : null
+        const allocAmt = Number(a.allocated_amount) || 0
+        totalAlloc += allocAmt
+
+        const pId = inv?.project_id ?? null
+        projectIdsSet.add(pId)
+
+        const pName = proj?.name ?? (pId ? `Project #${pId}` : 'Unassigned Site')
+        if (proj?.site_location) {
+          siteNamesSet.add(`${pName} (${proj.site_location})`)
+        } else {
+          siteNamesSet.add(pName)
+        }
+
+        detailedAllocs.push({
+          allocationId: a.id,
+          invoiceId: a.invoice_id,
+          invoiceNumber: inv?.invoice_number ?? `Inv #${a.invoice_id}`,
+          invoiceDate: inv?.invoice_date ?? '',
+          allocatedAmount: allocAmt,
+          projectId: pId,
+          projectName: pName,
+          siteLocation: proj?.site_location ?? null,
+        })
+      }
+
+      const pAmount = Number(p.amount) || 0
+      const unallocated = Math.max(0, Math.round((pAmount - totalAlloc) * 100) / 100)
+
+      payments.push({
+        id: p.id,
+        clientId: p.client_id,
+        clientName: clientsMap.get(p.client_id) ?? 'Unknown Client',
+        paymentDate: p.payment_date,
+        amount: pAmount,
+        paymentMode: p.payment_mode ?? null,
+        referenceNumber: p.reference_number ?? null,
+        notes: p.notes ?? null,
+        createdAt: p.created_at,
+        allocations: detailedAllocs,
+        totalAllocated: Math.round(totalAlloc * 100) / 100,
+        unallocatedAdvance: unallocated,
+        siteNames: Array.from(siteNamesSet),
+        projectIds: Array.from(projectIdsSet),
+      })
+    }
+
+    // 3. Build Site Financial Summaries
+    const siteSummaries: SiteFinancialSummary[] = []
+
+    // Overall / All Sites summary
+    let allBilled = 0
+    let allReceived = 0
+
+    for (const inv of clientInvoices) {
+      allBilled += Number(inv.net_receivable) || 0
+      allReceived += allocsByInvoice.get(inv.id) ?? 0
+    }
+
+    siteSummaries.push({
+      projectId: 'all',
+      projectName: 'All Sites',
+      siteLocation: null,
+      totalBilled: Math.round(allBilled * 100) / 100,
+      totalReceived: Math.round(allReceived * 100) / 100,
+      balanceOutstanding: Math.max(0, Math.round((allBilled - allReceived) * 100) / 100),
+      paymentCount: payments.length,
+    })
+
+    // Per-project summaries
+    for (const proj of clientProjects) {
+      const projInvoices = clientInvoices.filter(i => i.project_id === proj.id)
+      let projBilled = 0
+      let projReceived = 0
+
+      for (const inv of projInvoices) {
+        projBilled += Number(inv.net_receivable) || 0
+        projReceived += allocsByInvoice.get(inv.id) ?? 0
+      }
+
+      // Count payments touching this project
+      const projPaymentCount = payments.filter(p => p.projectIds.includes(proj.id)).length
+
+      // Only include project if it has invoices, payments, or is active
+      if (proj.is_active || projBilled > 0 || projPaymentCount > 0) {
+        siteSummaries.push({
+          projectId: proj.id,
+          projectName: proj.name,
+          siteLocation: proj.site_location ?? null,
+          totalBilled: Math.round(projBilled * 100) / 100,
+          totalReceived: Math.round(projReceived * 100) / 100,
+          balanceOutstanding: Math.max(0, Math.round((projBilled - projReceived) * 100) / 100),
+          paymentCount: projPaymentCount,
+        })
+      }
+    }
+
+    // Check if there are unassigned site invoices
+    const unassignedInvoices = clientInvoices.filter(i => i.project_id == null)
+    if (unassignedInvoices.length > 0) {
+      let unassignedBilled = 0
+      let unassignedReceived = 0
+      for (const inv of unassignedInvoices) {
+        unassignedBilled += Number(inv.net_receivable) || 0
+        unassignedReceived += allocsByInvoice.get(inv.id) ?? 0
+      }
+      const unassignedPaymentCount = payments.filter(p => p.projectIds.includes(null)).length
+
+      siteSummaries.push({
+        projectId: 'unassigned',
+        projectName: 'Unassigned Site',
+        siteLocation: null,
+        totalBilled: Math.round(unassignedBilled * 100) / 100,
+        totalReceived: Math.round(unassignedReceived * 100) / 100,
+        balanceOutstanding: Math.max(0, Math.round((unassignedBilled - unassignedReceived) * 100) / 100),
+        paymentCount: unassignedPaymentCount,
+      })
+    }
+
+    return {
+      payments,
+      siteSummaries,
+    }
+  } catch (err) {
+    console.error('getSitePaymentsLedger error:', err)
+    return {
+      payments: [],
+      siteSummaries: [],
+    }
+  }
+}
+
+
