@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { getClients } from '../../db/clientsDb'
 import type { ClientWithGstins } from '../../db/types'
+import EditPaymentModal from './EditPaymentModal'
 import {
   getSitePaymentsLedger,
   deletePayment,
@@ -70,6 +71,7 @@ export default function SitePaymentLedgerModal({
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc')
   const [copiedWhatsApp, setCopiedWhatsApp] = useState<boolean>(false)
   const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [editingPayment, setEditingPayment] = useState<SitePaymentRecord | null>(null)
 
   // Load clients list
   useEffect(() => {
@@ -773,10 +775,10 @@ export default function SitePaymentLedgerModal({
                     const relevantAllocs = selectedSiteKey === 'all' || selectedSiteKey === 'advances'
                       ? p.allocations
                       : p.allocations.filter(a =>
-                          selectedSiteKey === 'unassigned'
-                            ? a.projectId === null
-                            : a.projectId === Number(selectedSiteKey)
-                        )
+                        selectedSiteKey === 'unassigned'
+                          ? a.projectId === null
+                          : a.projectId === Number(selectedSiteKey)
+                      )
 
                     const siteAllocationSum = relevantAllocs.reduce((s, a) => s + a.allocatedAmount, 0)
                     const isPartialSiteMatch = selectedSiteKey !== 'all' && selectedSiteKey !== 'advances' && siteAllocationSum < p.amount
@@ -941,12 +943,37 @@ export default function SitePaymentLedgerModal({
                           style={{
                             display: 'flex',
                             alignItems: 'center',
-                            justifyContent: 'flex-end',
+                            justifyContent: 'space-between',
                             borderTop: '1px solid rgba(59,42,31,0.06)',
                             paddingTop: 8,
                             marginTop: 2,
                           }}
                         >
+                          <button
+                            type="button"
+                            onClick={() => setEditingPayment(p)}
+                            style={{
+                              background: 'rgba(200, 169, 106, 0.12)',
+                              border: '1px solid rgba(200, 169, 106, 0.3)',
+                              color: '#8C6527',
+                              fontSize: 12,
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 5,
+                              padding: '5px 10px',
+                              borderRadius: 6,
+                              fontFamily: 'Work Sans, sans-serif',
+                            }}
+                          >
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                            </svg>
+                            <span>Edit Payment</span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => handleDelete(p.id)}
@@ -1041,6 +1068,20 @@ export default function SitePaymentLedgerModal({
           </button>
         </div>
       </div>
+
+      {/* Edit Payment Modal */}
+      {editingPayment && (
+        <EditPaymentModal
+          payment={editingPayment}
+          onClose={() => setEditingPayment(null)}
+          onSuccess={() => {
+            setEditingPayment(null)
+            if (selectedClientId) {
+              loadLedger(selectedClientId)
+            }
+          }}
+        />
+      )}
     </div>,
     document.body
   )

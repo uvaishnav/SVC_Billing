@@ -500,6 +500,99 @@ export async function deletePayment(paymentId: number): Promise<{ ok: boolean; e
   return { ok: true }
 }
 
+// ─── Update Payment ───────────────────────────────────────────────────────────
+
+export interface UpdatePaymentParams {
+  paymentId: number
+  paymentDate: string
+  amount: number
+  paymentMode?: string | null
+  referenceNumber?: string | null
+  notes?: string | null
+  allocations?: {
+    allocationId: number
+    invoiceId: number
+    allocatedAmount: number
+  }[]
+}
+
+export async function updatePayment(params: UpdatePaymentParams): Promise<{
+  ok: boolean
+  error?: string
+}> {
+  const { paymentId, paymentDate, amount, paymentMode, referenceNumber, notes, allocations } = params
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { ok: false, error: 'Payment amount must be greater than 0.' }
+  }
+
+  if (!paymentDate) {
+    return { ok: false, error: 'Payment date is required.' }
+  }
+
+  // If allocations provided, check that sum of allocated amounts does not exceed total payment amount
+  if (allocations && allocations.length > 0) {
+    const totalAllocated = allocations.reduce((sum, a) => sum + (Number(a.allocatedAmount) || 0), 0)
+    if (Math.round(totalAllocated * 100) > Math.round(amount * 100)) {
+      return {
+        ok: false,
+        error: `Total invoice allocations (₹${totalAllocated}) cannot exceed the payment amount (₹${amount}).`,
+      }
+    }
+
+    for (const a of allocations) {
+      if (a.allocatedAmount < 0) {
+        return { ok: false, error: 'Allocation amounts cannot be negative.' }
+      }
+    }
+  }
+
+  // 1. Update payments table
+  const { error: payErr } = await (supabase.from('payments') as any)
+    .update({
+      payment_date: paymentDate,
+      amount,
+      payment_mode: paymentMode || null,
+      reference_number: referenceNumber?.trim() || null,
+      notes: notes?.trim() || null,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', paymentId)
+
+  if (payErr) {
+    console.error('updatePayment error:', payErr)
+    return { ok: false, error: payErr.message }
+  }
+
+  // 2. Update allocations if provided
+  if (allocations) {
+    for (const a of allocations) {
+      if (a.allocatedAmount <= 0) {
+        // If allocation reduced to 0, remove it
+        const { error: delErr } = await (supabase.from('payment_allocations') as any)
+          .delete()
+          .eq('id', a.allocationId)
+        if (delErr) {
+          console.error('updatePayment allocation delete error:', delErr)
+        }
+      } else {
+        // Update the allocated amount
+        const { error: allocErr } = await (supabase.from('payment_allocations') as any)
+          .update({
+            allocated_amount: a.allocatedAmount,
+          })
+          .eq('id', a.allocationId)
+        if (allocErr) {
+          console.error('updatePayment allocation update error:', allocErr)
+          return { ok: false, error: allocErr.message }
+        }
+      }
+    }
+  }
+
+  return { ok: true }
+}
+
 // ─── Client Summaries for Dashboard & Statements ──────────────────────────────
 
 export async function getClientOutstandingSummaries(): Promise<ClientOutstandingSummary[]> {
